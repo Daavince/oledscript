@@ -12,11 +12,12 @@ class OledHandler(BaseHTTPRequestHandler):
         self.serve_gif(send_body=False)
 
     def serve_gif(self, send_body):
-        if self.path.partition("?")[0] != "/oledstatuspi.gif":
+        gif_path = {"/oledstatuspi.gif": GIF_PATH, "/PINOC.gif": Path("/dev/shm/PINOC.gif")}.get(self.path.partition("?")[0])
+        if gif_path is None:
             self.send_error(404)
             return
         try:
-            frame = GIF_PATH.read_bytes()
+            frame = gif_path.read_bytes()
         except OSError:
             self.send_error(503, "OLED frame unavailable")
             return
