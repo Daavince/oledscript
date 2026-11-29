@@ -6,6 +6,56 @@ from PIL import Image, ImageDraw, ImageFont
 import adafruit_rgb_display.ssd1351 as ssd1351  # pylint: disable=unused-import
 import configparser
 from pathlib import Path
+import socket
+from io import BytesIO
+
+STATIC_PINOC = Path("/home/pi/oledscript/PINOC.gif")
+REMOTE_PINOC = Path("/dev/shm/PINOC.gif")
+OLED_GIF = Path("/dev/shm/oledstatuspi.gif")
+SYNC_LOCAL = Path("/home/pi") / ("rpi-config-" + socket.gethostname().split(".")[0].lower()) / "sync.local.conf"
+
+
+def remote_pinoc_mode():
+    try:
+        settings = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#",))
+        settings.read(SYNC_LOCAL)
+        mode = settings.get("remote-pinoc", "remote-PINOC", fallback="unavailable").strip().lower()
+        return mode if mode in ("dormant", "live") else "unavailable"
+    except (OSError, configparser.Error, ValueError):
+        return "unavailable"
+
+
+def atomic_gif_write(target, content):
+    temporary = target.with_name(target.name + ".tmp")
+    temporary.write_bytes(content)
+    temporary.replace(target)
+
+
+last_remote_mode = None
+
+
+def publish_remote_pinoc(content=None):
+    global last_remote_mode
+    mode = remote_pinoc_mode()
+    try:
+        if mode == "live" and content is not None:
+            atomic_gif_write(REMOTE_PINOC, content)
+        elif mode == "dormant" or mode == "live":
+            if mode != last_remote_mode or not REMOTE_PINOC.exists() or content is None:
+                atomic_gif_write(REMOTE_PINOC, STATIC_PINOC.read_bytes())
+        else:
+            REMOTE_PINOC.unlink(missing_ok=True)
+        if mode != last_remote_mode:
+            print(f"Remote PINOC mode: {mode}", flush=True)
+        last_remote_mode = mode
+    except OSError as exc:
+        last_remote_mode = None
+        try:
+            REMOTE_PINOC.unlink(missing_ok=True)
+        except OSError:
+            pass
+        print(f"Remote PINOC update failed: {exc}", flush=True)
+
 
 # Read file with user defined settings
 config = configparser.ConfigParser()
@@ -97,11 +147,11 @@ def draw_text_buster(xy, text, font=None, fill=None, **kwargs):
 # Draw a black filled box to clear the image.
 draw.rectangle((0, 0, width, height), outline="#000000", fill="#000000")
 # Display PINOC startup screen for 10 seconds.
+publish_remote_pinoc()
 try:
     startup_image = Image.open("/home/pi/oledscript/PINOC.gif").convert("RGB")
     update_display(startup_image)
-    startup_image.save("/dev/shm/oledstatuspi.gif.tmp", "GIF")
-    Path("/dev/shm/oledstatuspi.gif.tmp").replace("/dev/shm/oledstatuspi.gif")
+    atomic_gif_write(OLED_GIF, STATIC_PINOC.read_bytes())
     time.sleep(10)
 except (OSError, ValueError) as exc:
     print(f"PINOC startup screen failed: {exc}", flush=True)
@@ -496,7 +546,11 @@ while True:
           LowRefreshCount += 1
 
      # Save screenshot independently of physical OLED availability.
-     image.save("/dev/shm/oledstatuspi.gif", "GIF")
+     gif_buffer = BytesIO()
+     image.save(gif_buffer, "GIF")
+     gif_content = gif_buffer.getvalue()
+     atomic_gif_write(OLED_GIF, gif_content)
+     publish_remote_pinoc(gif_content)
      update_display(image)
      time.sleep(RefreshTime)
 
