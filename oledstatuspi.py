@@ -5,6 +5,7 @@ import board
 from PIL import Image, ImageDraw, ImageFont
 import adafruit_rgb_display.ssd1351 as ssd1351  # pylint: disable=unused-import
 import configparser
+from pathlib import Path
 
 # Read file with user defined settings
 config = configparser.ConfigParser()
@@ -95,7 +96,16 @@ def draw_text_buster(xy, text, font=None, fill=None, **kwargs):
 
 # Draw a black filled box to clear the image.
 draw.rectangle((0, 0, width, height), outline="#000000", fill="#000000")
-update_display(image)
+# Display PINOC startup screen for 10 seconds.
+try:
+    startup_image = Image.open("/home/pi/oledscript/PINOC.gif").convert("RGB")
+    update_display(startup_image)
+    startup_image.save("/dev/shm/oledstatuspi.gif.tmp", "GIF")
+    Path("/dev/shm/oledstatuspi.gif.tmp").replace("/dev/shm/oledstatuspi.gif")
+    time.sleep(10)
+except (OSError, ValueError) as exc:
+    print(f"PINOC startup screen failed: {exc}", flush=True)
+    update_display(image)
 
 # Load a TTF font.
 # Some other nice fonts to try: http://www.dafont.com/bitmap.php
