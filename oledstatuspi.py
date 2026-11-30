@@ -15,12 +15,30 @@ OLED_GIF = Path("/dev/shm/oledstatuspi.gif")
 SYNC_LOCAL = Path("/home/pi") / ("rpi-config-" + socket.gethostname().split(".")[0].lower()) / "sync.local.conf"
 
 
+REMOTE_PINOC_COUNTDOWN = Path("/dev/shm/remotepinoccountdown")
+previous_countdown = None
+
+
+def temporary_live_active():
+    global previous_countdown
+    try:
+        countdown = max(0, int(REMOTE_PINOC_COUNTDOWN.read_text().strip()))
+    except (OSError, ValueError):
+        countdown = 0
+    active = countdown > 0 and previous_countdown is not None and countdown != previous_countdown
+    previous_countdown = countdown
+    return active
+
+
 def remote_pinoc_mode():
     try:
         settings = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#",))
         settings.read(SYNC_LOCAL)
         mode = settings.get("remote-pinoc", "remote-PINOC", fallback="unavailable").strip().lower()
-        return mode if mode in ("dormant", "live") else "unavailable"
+        temporary_live = temporary_live_active()
+        if mode not in ("dormant", "live"):
+            return "unavailable"
+        return "live" if temporary_live else mode
     except (OSError, configparser.Error, ValueError):
         return "unavailable"
 
