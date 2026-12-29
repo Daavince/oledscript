@@ -1,4 +1,5 @@
 import time
+import math
 import subprocess
 import digitalio
 import board
@@ -227,9 +228,32 @@ activity_step = 1
 # OS version (one-off as cannot change without reboot)
 cmd = "cat /etc/os-release | grep CODENAME | sed -e 's/VERSION_CODENAME=//' -e 's/[a-z]/\\U&/g' | tr -d '\\n'"
 SysOSversion = subprocess.check_output(cmd, shell=True).decode("utf-8")
-# Number of cpu cores
-cmd = "nproc"
-NrCores = subprocess.check_output(cmd, shell=True).decode("utf-8")
+# CPU usage: time-weighted exponential moving average (15 seconds)
+cpu_previous = None
+cpu_ema = None
+
+
+def CpuUsage():
+    global cpu_previous, cpu_ema
+    try:
+        with open("/proc/stat") as f:
+            ticks = tuple(map(int, f.readline().split()[1:9]))
+        if len(ticks) != 8:
+            raise ValueError("Invalid CPU counters")
+    except (OSError, ValueError):
+        return "--" if cpu_ema is None else f"{cpu_ema:.0f}"
+    now = time.monotonic()
+    previous = cpu_previous
+    cpu_previous = (now, ticks)
+    if previous is not None:
+        elapsed = now - previous[0]
+        delta = [current - before for current, before in zip(ticks, previous[1])]
+        total = sum(delta)
+        if elapsed > 0 and total > 0 and min(delta) >= 0:
+            usage = 100.0 * (total - delta[3] - delta[4]) / total
+            alpha = 1.0 - math.exp(-elapsed / 15.0)
+            cpu_ema = usage if cpu_ema is None else cpu_ema + alpha * (usage - cpu_ema)
+    return "--" if cpu_ema is None else f"{cpu_ema:.0f}"
 
 def ServiceStatus(Service, Type):
      if Type == "SystemCtl" and Service.endswith(".timer"):
@@ -397,8 +421,7 @@ while True:
           none=0
           #LowRefreshCount += 1
 
-     cmd = "top -bn1 | grep load | awk {}{}{}".format("'{printf \"%.0f\", $(NF-2)*100/", NrCores, "}'") #need to adjust to number of cores (currently 4)
-     CPU = subprocess.check_output(cmd, shell=True).decode("utf-8")
+     CPU = CpuUsage()
      CPUspaces = "  "[0:3-len(CPU)]
 
      cmd = "cat /sys/class/thermal/thermal_zone0/temp |  awk '{printf \"%.0f\", $(NF-0) / 1000}'"  # pylint: disable=line-too-long
